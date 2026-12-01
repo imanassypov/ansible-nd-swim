@@ -1,0 +1,64 @@
+---
+# Start bootflash_fixture.js locally, then run this playbook from the repository root.
+- name: Test targeted bootflash refresh without a controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../roles/nd_swim_upgrade/vars/main.yml
+  vars:
+    nd_swim_upgrade_group_name: fixture
+    nd_swim_upgrade_nd_validate_certs: true
+    nd_swim_upgrade_nd_api_timeout: 5
+  tasks:
+    - name: Override controller access with a loopback fixture
+      ansible.builtin.set_fact:
+        nd_swim_upgrade_manage_base_url: http://127.0.0.1:18765
+        nd_swim_upgrade_image_management_base_url: http://127.0.0.1:18765
+        nd_swim_upgrade_bootflash_headers: {}
+
+    - name: Reject invalid targets and failed or mismatched responses
+      ansible.builtin.include_tasks: refresh_bootflash_case.yml
+      loop:
+        - {fabric: missing, serials: [ONE, TWO], failed_task: Require the selected serials to match current fabric inventory}
+        - {fabric: duplicate, serials: [ONE, TWO], failed_task: Require the selected serials to match current fabric inventory}
+        - {fabric: wrong-fabric, serials: [ONE, TWO], failed_task: Require the selected serials to match current fabric inventory}
+        - {fabric: identity-http, serials: [ONE, TWO], failed_task: Require current fabric inventory and upgrade group responses}
+        - {fabric: group-mismatch, serials: [ONE, TWO], failed_task: Require the actual upgrade group to match the selected switches}
+        - {fabric: good, serials: [ONE, ONE], failed_task: Require unique selected switch serials}
+        - {fabric: good, serials: [], failed_task: Require unique selected switch serials}
+        - {fabric: good, serials: ["ONE\n"], failed_task: Require unique selected switch serials}
+        - {fabric: bad-http, serials: [ONE, BAD-HTTP], failed_task: Require bootflash discovery acceptance}
+        - {fabric: bad-body, serials: [ONE, BAD-BODY], failed_task: Require bootflash discovery acceptance}
+        - {fabric: bad-info, serials: [ONE, BAD-INFO], failed_task: Require bootflash information for the selected switch}
+        - {fabric: bad-space, serials: [ONE, BAD-SPACE], failed_task: Require bootflash information for the selected switch}
+      loop_control:
+        loop_var: refresh_case
+
+    - name: Refresh only the two selected switches
+      ansible.builtin.include_tasks: ../roles/nd_swim_upgrade/tasks/refresh_bootflash.yml
+      vars:
+        nd_fabric_name: good
+        nd_swim_upgrade_group_switches: [ONE, TWO]
+
+    - name: Read fixture request counts
+      ansible.builtin.uri:
+        url: http://127.0.0.1:18765/counts
+      register: refresh_counts
+
+    - name: Verify the selected targets and failure short-circuiting
+      ansible.builtin.assert:
+        that:
+          - refresh_counts.json['discovery:ONE'] == 5
+          - refresh_counts.json['info:ONE'] == 5
+          - refresh_counts.json['discovery:TWO'] == 1
+          - refresh_counts.json['info:TWO'] == 1
+          - refresh_counts.json['discovery:BAD-HTTP'] == 1
+          - refresh_counts.json['discovery:BAD-BODY'] == 1
+          - refresh_counts.json['discovery:BAD-INFO'] == 1
+          - refresh_counts.json['info:BAD-INFO'] == 1
+          - refresh_counts.json['info:BAD-SPACE'] == 1
+          - "'info:BAD-HTTP' not in refresh_counts.json"
+          - "'info:BAD-BODY' not in refresh_counts.json"
+          - "'discovery:OTHER' not in refresh_counts.json"
+        quiet: true

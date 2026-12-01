@@ -7,30 +7,49 @@
 - name: Configure Remote Storage
   ansible.builtin.include_tasks:
     file: 01_configure_remote_storage.yml
+    apply:
+      tags: [remote_storage, setup]
   tags: [remote_storage, setup]
 
 - name: Upload Image to Nexus Dashboard
   ansible.builtin.include_tasks:
     file: 02_upload_image.yml
+    apply:
+      tags: [image_upload, setup]
   tags: [image_upload, setup]
 
 - name: Create Upgrade Group
   ansible.builtin.include_tasks:
     file: 03_create_upgrade_group.yml
+    apply:
+      tags: [upgrade_group, setup]
   tags: [upgrade_group, setup]
+
+- name: Refresh selected switches' bootflash information
+  ansible.builtin.include_tasks:
+    file: refresh_bootflash.yml
+    apply:
+      tags: [stage_upgrade, setup, start_upgrade]
+  tags: [stage_upgrade, setup, start_upgrade]
 
 - name: Stage Upgrade and Run Pre-Upgrade Report if Configured
   ansible.builtin.include_tasks:
     file: 04_stage_upgrade.yml
+    apply:
+      tags: [stage_upgrade, setup]
   tags: [stage_upgrade, setup]
 
 - name: Upgrade Switches in Upgrade Group
   ansible.builtin.include_tasks:
     file: 05_start_upgrade.yml
+    apply:
+      tags: [start_upgrade]
   tags: [start_upgrade]
 
 - name: Perform Post-Upgrade Analysis
   ansible.builtin.include_tasks:
     file: 06_post_upgrade_analysis.yml
+    apply:
+      tags: [post_upgrade_analysis]
   when: nd_swim_upgrade_group_report_selection != "noReport"
   tags: [post_upgrade_analysis]

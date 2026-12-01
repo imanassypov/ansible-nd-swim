@@ -3,7 +3,8 @@ nd_swim_upgrade
 
 Automates the Cisco Nexus Dashboard (ND) Software Image Management (SWIM) upgrade workflow using the ND REST API. The role orchestrates the full upgrade lifecycle: configuring remote storage, uploading a NOS image, creating or updating an upgrade group, staging the upgrade with optional pre-upgrade reporting, executing the upgrade, and optionally generating a post-upgrade comparison report.
 
-The role is idempotent — each step checks current state before making changes.
+The role checks current state before most changes. Bootflash discovery is
+requested on each staging or activation run.
 
 Upgrade Workflow
 ----------------
@@ -12,10 +13,20 @@ Upgrade Workflow
 01_configure_remote_storage  →  Ensure the SCP/SFTP remote storage entry exists on ND
 02_upload_image              →  Upload the NOS image from remote storage to ND (skipped if already present)
 03_create_upgrade_group      →  Create or update the upgrade group with target switches
+refresh_bootflash            →  Validate group membership and request bootflash discovery
 04_stage_upgrade             →  Stage the upgrade; optionally retrieve and display a pre-upgrade report
 05_start_upgrade             →  Execute the upgrade and poll until completion
 06_post_upgrade_analysis     →  Generate and display a post-upgrade report (only when reporting is enabled)
 ```
+
+Before staging or an isolated `start_upgrade`, the role validates current
+fabric and upgrade-group membership and invokes the bootflash discovery
+endpoint used by `cisco.dcnm.dcnm_bootflash` for each selected switch. It
+requires successful responses and matching bootflash information, otherwise
+it stops before staging or activation. Discovery is a Nexus Dashboard state
+refresh, not a reload. The API does not expose a freshness timestamp or
+completion token, so a successful response does not prove that cached space
+caused an earlier failure or that the next staging attempt will pass.
 
 Requirements
 ------------
@@ -47,7 +58,7 @@ These variables have no defaults and must be supplied by the caller.
 | `nd_remote_storage_type` | Remote storage protocol type (e.g., `SCP`) |
 | `nd_swim_image_name` | Filename of the NOS image (used for existence check and as default image path) |
 | `nd_swim_upgrade_group_name` | Name of the upgrade group to create or update |
-| `nd_swim_upgrade_group_switches` | List of switch serial numbers or identifiers to include in the upgrade group |
+| `nd_swim_upgrade_group_switches` | List of unique switch serial numbers to include in the upgrade group |
 
 ### Defaults (`defaults/main.yml`)
 
@@ -106,9 +117,21 @@ Tasks are tagged to allow selective execution.
 | `remote_storage` | Configure remote storage |
 | `image_upload` | Upload NOS image |
 | `upgrade_group` | Create/update upgrade group |
-| `stage_upgrade` | Stage upgrade and pre-upgrade report |
-| `start_upgrade` | Execute the upgrade |
+| `stage_upgrade` | Refresh bootflash, then stage upgrade and pre-upgrade report |
+| `start_upgrade` | Refresh bootflash, then execute the upgrade |
 | `post_upgrade_analysis` | Post-upgrade report generation |
+
+The included phase tasks inherit their phase tags, so tag-filtered runs execute
+the selected phase rather than only its dynamic include. In particular,
+`--tags start_upgrade` executes the upgrade and reloads switches.
+
+To exercise the bootflash checks without a controller, run
+`node tests/bootflash_fixture.js` in one terminal and
+`ansible-playbook -i localhost, tests/refresh_bootflash.yml` in another.
+The fixture requires Node.js and listens only on localhost. To exercise the
+role's tagged paths with the fixture, run `ansible-playbook -i localhost,
+tests/refresh_tags.yml --tags setup` (or `stage_upgrade` / `start_upgrade`);
+without `--tags` it exercises the full role against the fixture.
 
 Dependencies
 ------------

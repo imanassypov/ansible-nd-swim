@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Cisco Sample Code License, Version 1.1
+---
+- name: Require unique selected switch serials
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_group_switches is sequence
+      - nd_swim_upgrade_group_switches is not string
+      - nd_swim_upgrade_group_switches is not mapping
+      - nd_swim_upgrade_group_switches | length > 0
+      - nd_swim_upgrade_group_switches | select('string') | select('match', '^[A-Za-z0-9_-]+\Z') | list | length == nd_swim_upgrade_group_switches | length
+      - nd_swim_upgrade_group_switches | unique | length == nd_swim_upgrade_group_switches | length
+    fail_msg: Selected SWIM switch serials must be nonempty, valid and unique.
+    quiet: true
+
+- name: Read current fabric inventory and upgrade groups
+  ansible.builtin.uri:
+    url: "{{ nd_swim_upgrade_manage_base_url }}{{ item }}"
+    method: GET
+    headers: "{{ nd_swim_upgrade_bootflash_headers }}"
+    validate_certs: "{{ nd_swim_upgrade_nd_validate_certs }}"
+    follow_redirects: none
+    use_netrc: false
+    status_code: [200]
+    timeout: "{{ nd_swim_upgrade_nd_api_timeout }}"
+  loop:
+    - "/inventory/switches?fabricName={{ nd_fabric_name | urlencode }}&max=10000"
+    - "/fabrics/{{ nd_fabric_name | urlencode | replace('/', '%2F') }}/updateGroups"
+  register: nd_swim_upgrade_bootflash_identity
+  failed_when: false
+  no_log: true
+
+- name: Require current fabric inventory and upgrade group responses
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_bootflash_identity.results | length == 2
+      - nd_swim_upgrade_bootflash_identity.results[0].status | default(-1) == 200
+      - nd_swim_upgrade_bootflash_identity.results[1].status | default(-1) == 200
+      - nd_swim_upgrade_bootflash_identity.results[0].json.switches is sequence
+      - nd_swim_upgrade_bootflash_identity.results[0].json.switches is not string
+      - nd_swim_upgrade_bootflash_identity.results[0].json.switches is not mapping
+      - nd_swim_upgrade_bootflash_identity.results[1].json.updateGroups is sequence
+      - nd_swim_upgrade_bootflash_identity.results[1].json.updateGroups is not string
+      - nd_swim_upgrade_bootflash_identity.results[1].json.updateGroups is not mapping
+    fail_msg: >-
+      Nexus Dashboard fabric inventory or upgrade group lookup failed or returned invalid data
+      (HTTP {{ nd_swim_upgrade_bootflash_identity.results[0].status | default('unavailable') }},
+      {{ nd_swim_upgrade_bootflash_identity.results[1].status | default('unavailable') }}).
+      No staging or upgrade was started.
+    quiet: true
+
+- name: Select matching fabric inventory and upgrade group records
+  ansible.builtin.set_fact:
+    nd_swim_upgrade_bootflash_targets: >-
+      {{ nd_swim_upgrade_bootflash_identity.results[0].json.switches
+         | selectattr('switchId', 'in', nd_swim_upgrade_group_switches) | list }}
+    nd_swim_upgrade_bootflash_groups: >-
+      {{ nd_swim_upgrade_bootflash_identity.results[1].json.updateGroups
+         | selectattr('updateGroupName', 'equalto', nd_swim_upgrade_group_name) | list }}
+
+- name: Require the selected serials to match current fabric inventory
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_bootflash_targets | length == nd_swim_upgrade_group_switches | length
+      - nd_swim_upgrade_bootflash_targets | map(attribute='switchId') | unique | length == nd_swim_upgrade_group_switches | length
+      - nd_swim_upgrade_bootflash_targets | selectattr('fabricName', 'equalto', nd_fabric_name) | list | length == nd_swim_upgrade_group_switches | length
+    fail_msg: Nexus Dashboard did not identify every selected SWIM serial uniquely in the requested fabric.
+    quiet: true
+
+- name: Require exactly one matching upgrade group
+  ansible.builtin.assert:
+    that: nd_swim_upgrade_bootflash_groups | length == 1
+    fail_msg: Nexus Dashboard did not identify the requested upgrade group uniquely.
+    quiet: true
+
+- name: Require the actual upgrade group to match the selected switches
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches is defined
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches is sequence
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches is not string
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches is not mapping
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches | length == nd_swim_upgrade_group_switches | length
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches | unique | length == nd_swim_upgrade_group_switches | length
+      - nd_swim_upgrade_bootflash_groups[0].updateGroupSwitches | difference(nd_swim_upgrade_group_switches) | length == 0
+    fail_msg: The Nexus Dashboard upgrade group does not match the selected SWIM switches.
+    quiet: true
+
+- name: Refresh bootflash for each selected switch
+  ansible.builtin.include_tasks: refresh_bootflash_switch.yml
+  loop: "{{ nd_swim_upgrade_group_switches }}"
+  loop_control:
+    loop_var: nd_swim_upgrade_bootflash_serial

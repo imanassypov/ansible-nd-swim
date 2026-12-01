@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: Cisco Sample Code License, Version 1.1
+---
+# Cisco's bootflash discovery API performs a refresh despite using GET.
+- name: Request bootflash discovery
+  ansible.builtin.uri:
+    url: "{{ nd_swim_upgrade_image_management_base_url }}/discovery/bootflash-discovery?serialNumber={{ nd_swim_upgrade_bootflash_serial | urlencode }}"
+    method: GET
+    headers: "{{ nd_swim_upgrade_bootflash_headers }}"
+    validate_certs: "{{ nd_swim_upgrade_nd_validate_certs }}"
+    follow_redirects: none
+    use_netrc: false
+    status_code: [200]
+    timeout: "{{ nd_swim_upgrade_nd_api_timeout }}"
+  register: nd_swim_upgrade_bootflash_discovery
+  failed_when: false
+  changed_when: nd_swim_upgrade_bootflash_discovery.status | default(-1) == 200 and nd_swim_upgrade_bootflash_discovery.json | default('') == 'ok'
+  no_log: true
+
+- name: Require bootflash discovery acceptance
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_bootflash_discovery.status | default(-1) == 200
+      - nd_swim_upgrade_bootflash_discovery.json | default('') == 'ok'
+    fail_msg: >-
+      Bootflash discovery failed for {{ nd_swim_upgrade_bootflash_serial }}
+      (HTTP {{ nd_swim_upgrade_bootflash_discovery.status | default('unavailable') }}).
+      No staging or upgrade was started.
+    quiet: true
+
+- name: Read the switch bootflash information
+  ansible.builtin.uri:
+    url: "{{ nd_swim_upgrade_image_management_base_url }}/imagemgnt/bootFlash/bootflash-info?serialNumber={{ nd_swim_upgrade_bootflash_serial | urlencode }}"
+    method: GET
+    headers: "{{ nd_swim_upgrade_bootflash_headers }}"
+    validate_certs: "{{ nd_swim_upgrade_nd_validate_certs }}"
+    follow_redirects: none
+    use_netrc: false
+    status_code: [200]
+    timeout: "{{ nd_swim_upgrade_nd_api_timeout }}"
+  register: nd_swim_upgrade_bootflash_info
+  failed_when: false
+  no_log: true
+
+- name: Require bootflash information for the selected switch
+  ansible.builtin.assert:
+    that:
+      - nd_swim_upgrade_bootflash_info.status | default(-1) == 200
+      - nd_swim_upgrade_bootflash_info.json is mapping
+      - nd_swim_upgrade_bootflash_info.json.bootFlashSpaceMap is mapping
+      - "'bootflash:' in nd_swim_upgrade_bootflash_info.json.bootFlashSpaceMap"
+      - nd_swim_upgrade_bootflash_info.json.bootFlashSpaceMap['bootflash:'].serialNumber | default('') == nd_swim_upgrade_bootflash_serial
+      - nd_swim_upgrade_bootflash_info.json.bootFlashSpaceMap['bootflash:'].freeSpace is number
+      - nd_swim_upgrade_bootflash_info.json.bootFlashSpaceMap['bootflash:'].freeSpace >= 0
+    fail_msg: >-
+      Nexus Dashboard did not return valid bootflash information for {{ nd_swim_upgrade_bootflash_serial }}
+      (HTTP {{ nd_swim_upgrade_bootflash_info.status | default('unavailable') }}).
+      No staging or upgrade was started.
+    quiet: true

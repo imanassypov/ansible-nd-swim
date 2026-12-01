@@ -1,0 +1,24 @@
+---
+# Run against bootflash_fixture.js only. It simulates the stage and start endpoints.
+- name: Exercise the real role with phase tags
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    nd_host: 127.0.0.1
+    nd_username: ""
+    nd_api_key: ""
+    nd_fabric_name: good
+    nd_remote_storage_name: fixture
+    nd_swim_image_name: fixture.bin
+    nd_swim_upgrade_group_name: fixture
+    nd_swim_upgrade_group_switches: [ONE, TWO]
+  pre_tasks:
+    - name: Route the role to the loopback fixture
+      ansible.builtin.set_fact:
+        nd_swim_upgrade_infra_base_url: http://127.0.0.1:18765
+        nd_swim_upgrade_manage_base_url: http://127.0.0.1:18765
+        nd_swim_upgrade_image_management_base_url: http://127.0.0.1:18765
+      tags: [always]
+  roles:
+    - nd_swim_upgrade

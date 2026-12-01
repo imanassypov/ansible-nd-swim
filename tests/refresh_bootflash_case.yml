@@ -1,0 +1,18 @@
+---
+- name: Exercise one rejected bootflash refresh
+  block:
+    - name: Run bootflash refresh
+      ansible.builtin.include_tasks: ../roles/nd_swim_upgrade/tasks/refresh_bootflash.yml
+      vars:
+        nd_fabric_name: "{{ refresh_case.fabric }}"
+        nd_swim_upgrade_group_switches: "{{ refresh_case.serials }}"
+
+    - name: Reject unexpected success
+      ansible.builtin.fail:
+        msg: Expected bootflash refresh to fail.
+
+  rescue:
+    - name: Verify the expected failure stopped the refresh
+      ansible.builtin.assert:
+        that: ansible_failed_task.name == refresh_case.failed_task
+        quiet: true
